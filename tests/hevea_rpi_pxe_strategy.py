@@ -54,15 +54,27 @@ class RPiPXEStrategy(Strategy):
             time.sleep(3)
 
         elif status == Status.shell:
-            if self.status == Status.unknown:
+            net = self.target.get_resource(NetworkService)
+            addr, port = net.address, net.port
+
+            def ssh_reachable():
+                try:
+                    with socket.create_connection((addr, port), timeout=2):
+                        return True
+                except OSError:
+                    return False
+
+            if self.status == Status.unknown and not ssh_reachable():
+                # Cold start: power-cycle so the RPi4 does a fresh PXE boot.
+                # If SSH already answers (target already booted), skip the
+                # power cycle: rebooting a running target disrupts the tests
+                # and anything else running on it.
                 self.transition(Status.off, step=step)
             self.target.activate(self.power)
             self.power.on()
             # Poll the SSH port (dropbear on 22222) until it accepts TCP
             # before activating the SSH driver: a PXE boot can take much
             # longer than a fixed sleep (cold NBD image, slow TFTP, ...).
-            net = self.target.get_resource(NetworkService)
-            addr, port = net.address, net.port
             self.logger.info(
                 "Waiting for RPi4 to PXE boot (SSH %s:%s, timeout %ss)...",
                 addr, port, self.boot_timeout,
