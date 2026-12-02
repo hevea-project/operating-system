@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import time
 
 import pytest
@@ -88,14 +89,26 @@ class TP1:
         if location == "rpi":
             assert shell is not None and os.path.isfile(TP1CTL), \
                 f"tp1ctl.py not found at {TP1CTL}"
-            with open(TP1CTL, "rb") as f:
-                data = f.read()
             host = os.environ.get("LG_RPI_IP", "192.168.1.150")
+            ssh_base = ["ssh", "-i", SSH_KEY, "-p", "22222",
+                        "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                        "-o", "BatchMode=yes", f"root@{host}"]
+            with open(TP1CTL, "rb") as f:
+                proc = subprocess.run(ssh_base + [f"cat > {self.remote_tool}"],
+                                      input=f.read(), capture_output=True, timeout=60)
+            assert proc.returncode == 0, proc.stderr.decode()[:200]
+            # the RPi has no pyserial: ship the pure-python package from the venv
+            import tarfile, io
+            serial_dir = subprocess.run(
+                [sys.executable, "-c",
+                 "import serial, os; print(os.path.dirname(serial.__file__))"],
+                capture_output=True, text=True, timeout=30)
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+                tar.add(serial_dir.stdout.strip(), arcname="serial")
             proc = subprocess.run(
-                ["ssh", "-i", SSH_KEY, "-p", "22222",
-                 "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-                 "-o", "BatchMode=yes", f"root@{host}", f"cat > {self.remote_tool}"],
-                input=data, capture_output=True, timeout=60)
+                ssh_base + ["mkdir -p /tmp/pylibs && tar -C /tmp/pylibs -xzf -"],
+                input=buf.getvalue(), capture_output=True, timeout=60)
             assert proc.returncode == 0, proc.stderr.decode()[:200]
 
     def run(self, *args, timeout=180):
@@ -104,7 +117,7 @@ class TP1:
                                capture_output=True, text=True, timeout=timeout)
             return p.stdout + p.stderr
         out = self.shell.run(
-            f"python3 {self.remote_tool} -p {self.port} {' '.join(args)}")
+            f"PYTHONPATH=/tmp/pylibs python3 {self.remote_tool} -p {self.port} {' '.join(args)}")
         lines = out[0] if isinstance(out, tuple) else out
         return "\n".join(lines)
 
@@ -156,11 +169,15 @@ def _ensure_matter_ble(shell, shell_json):
                     in ("started", "starting"),
                     timeout=180, description="matter server started")
     opts = shell_json(f"ha apps info {MATTER} --raw-json").get("data", {}).get("options", {})
-    if not opts.get("ble_proxy"):
-        _LOGGER.info("enabling matter-server BLE proxy (ble_proxy=true, adapter 0)")
+    # The thread-probe uses an uncertified test DAC (VID 0xFFF1): the Matter
+    # server must allow test-net DCL attestation, and BLE must be proxied to
+    # the host adapter for the PASE session.
+    if not opts.get("ble_proxy") or not opts.get("enable_test_net_dcl"):
+        _LOGGER.info("configuring matter-server: ble_proxy=true, adapter 0, enable_test_net_dcl=true")
         gw = cc.find_gateway_container(shell)
         shell.run(f"docker exec {gw} hevea addon-options set {MATTER} ble_proxy true 2>&1 || true")
         shell.run(f"docker exec {gw} hevea addon-options set {MATTER} bluetooth_adapter_id 0 2>&1 || true")
+        shell.run(f"docker exec {gw} hevea addon-options set {MATTER} enable_test_net_dcl true 2>&1 || true")
         shell.run(f"ha apps restart {MATTER} --no-progress 2>&1 || true")
         cc.wait_for(lambda: "BLE proxy" in _shell_text(
             shell, f"docker logs app_{MATTER} --tail 50 2>/dev/null"),
@@ -169,8 +186,9 @@ def _ensure_matter_ble(shell, shell_json):
 
 
 def _otbr_thread_name(shell):
+    # ot-ctl prints the value then "Done": keep only the first line
     return _shell_text(
-        shell, f"docker exec app_{OTBR} ot-ctl networkname 2>/dev/null").strip()
+        shell, f"docker exec app_{OTBR} ot-ctl networkname 2>/dev/null | head -1").strip()
 
 
 def _probe_entities(token):
@@ -220,6 +238,17 @@ def test_matter_probe_commissioning(shell, shell_json):
             last_err = e
             time.sleep(10)
     assert token, f"HA command_line login failed after retries: {last_err}"
+
+    # Give the matter server the Thread operational dataset of the RPi4's
+    # OTBR network, so it can provision the probe onto it during commissioning
+    # (matter/set_thread, dataset in TLV hex from `ot-ctl dataset active -x`).
+    dataset = _shell_text(
+        shell, f"docker exec app_{OTBR} ot-ctl dataset active -x 2>/dev/null | head -1").strip()
+    assert dataset and dataset != "Done", f"no active dataset on the OTBR: {dataset!r}"
+    res = _ws_command(token, {"id": 2, "type": "matter/set_thread",
+                             "thread_operation_dataset": dataset})
+    assert res.get("success"), f"matter/set_thread failed: {res}"
+    _LOGGER.info("thread dataset set on the matter server")
 
     probe.erase()
     payload = probe.payload()
