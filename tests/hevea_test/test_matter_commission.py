@@ -56,6 +56,18 @@ def _shell_text(shell, cmd):
     return "\n".join(lines)
 
 
+def _parse_tlv(hex_str):
+    """Parse a hex-encoded Thread TLV stream into {type: value_bytes}."""
+    data = bytes.fromhex(hex_str.strip().lower())
+    out = {}
+    off = 0
+    while off + 2 <= len(data):
+        t, l = data[off], data[off + 1]
+        out[t] = data[off + 2:off + 2 + l]
+        off += 2 + l
+    return out
+
+
 def find_probe(shell):
     """Locate the thread-probe dongle: HEVEA_PROBE_PORT, then the host's
     /dev/serial/by-id, then the RPi's. Returns a (location, port) tuple or
@@ -198,6 +210,46 @@ def _probe_entities(token):
     return [s for s in r.json()
             if "probe" in s["entity_id"].lower()
             or "matter" in str(s.get("attributes", {})).lower()]
+
+
+@pytest.mark.timeout(300)
+def test_gateway_thread_dataset_route(shell, shell_json):
+    """GET /api/v1/thread/dataset on the gateway portal returns the OTBR's
+    active Thread dataset (TLV hex) and network name. Skipped when the
+    gateway image predates the route (404)."""
+    cc.wait_system_ready(shell)
+
+    def otbr_up():
+        state = _shell_text(
+            shell, f"docker exec app_{OTBR} ot-ctl state 2>/dev/null | head -1").strip()
+        return state in ("leader", "router", "child")
+    cc.wait_for(otbr_up, timeout=180, interval=10,
+                description="OTBR Thread network active")
+
+    r = requests.get(f"{cc.GATEWAY_VM_URL}/api/v1/thread/dataset", timeout=15)
+    if r.status_code == 404:
+        pytest.skip("gateway image predates GET /api/v1/thread/dataset")
+    assert r.status_code == 200, f"thread/dataset: {r.status_code} {r.text[:200]}"
+    data = r.json()
+    tlv = data.get("activeOperationalDatasetTlv", "")
+    assert tlv and len(tlv) % 2 == 0, f"bad TLV hex: {tlv!r}"
+    route_tlvs = _parse_tlv(tlv)
+
+    # Same dataset and network name as the OTBR itself (ot-ctl dataset active -x)
+    otbr_tlv = _shell_text(
+        shell, f"docker exec app_{OTBR} ot-ctl dataset active -x 2>/dev/null | head -1").strip().lower()
+    otbr_name = _shell_text(
+        shell, f"docker exec app_{OTBR} ot-ctl networkname 2>/dev/null | head -1").strip()
+    otbr_tlvs = _parse_tlv(otbr_tlv)
+    # essential operational dataset fields must match: channel(0x00), panId(0x01),
+    # extPanId(0x02), networkName(0x03), pskc(0x04), networkKey(0x05),
+    # meshLocalPrefix(0x07), activeTimestamp(0x0e)
+    for t in (0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x0e):
+        assert route_tlvs.get(t) == otbr_tlvs.get(t), \
+            f"TLV 0x{t:02x} mismatch: route {route_tlvs.get(t)!r} != ot-ctl {otbr_tlvs.get(t)!r}"
+    assert data.get("networkName") == otbr_name, \
+        f"route networkName {data.get('networkName')!r} != ot-ctl {otbr_name!r}"
+    _LOGGER.info("thread/dataset OK: network %s, dataset %s...", otbr_name, tlv[:32])
 
 
 @pytest.mark.timeout(900)
