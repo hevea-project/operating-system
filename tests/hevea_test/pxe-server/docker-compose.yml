@@ -21,7 +21,9 @@
 
 services:
   dnsmasq:
-    image: andyshinn/dnsmasq:latest
+    # alpine is multi-arch (amd64 + arm64): andyshinn/dnsmasq is x86_64-only
+    # and crashes with "exec format error" on ARM hosts (e.g. lepotato).
+    image: alpine:3
     network_mode: host
     # run as root: the image otherwise drops to a non-root user that cannot
     # read a 0600 dnsmasq.conf owned by your user ("Permission denied")
@@ -39,7 +41,8 @@ services:
       - ./dnsmasq.conf:/etc/dnsmasq.conf:ro,z
       - ./entrypoint.sh:/entrypoint.sh:ro,z
       - ./tftp:/tftpboot:rw,z
-    entrypoint: ["/entrypoint.sh"]
+    # entrypoint.sh needs dnsmasq + iproute2 (ip) + busybox tools
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache dnsmasq iproute2 >/dev/null && exec /entrypoint.sh"]
     restart: unless-stopped
 
   # NBD server: exports the whole HAOS rpi4 disk image as a block device.
