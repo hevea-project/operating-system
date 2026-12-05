@@ -205,6 +205,17 @@ done
 
 if [ "$ALL_INSTALLED" = "true" ]; then
   echo "✅ All Hevea add-ons already installed"
+  # The images baked into the OS image may be older than the repository:
+  # update the add-ons so the device runs the current image (requires the
+  # GitHub repository; a no-op when already up to date).
+  if [ "$REPO_READY" = "true" ]; then
+    for addon_pair in $HEVEA_ADDONS; do
+      slug="${addon_pair%%:*}"
+      echo "🔄 Updating $slug to the repository version..."
+      ha apps update "${HEVEA_REPO_SLUG}_${slug}" >/dev/null 2>&1 \
+        || echo "   ⚠️ update of $slug failed, keeping the baked version" >&2
+    done
+  fi
 else
   # Repair path: at least one add-on is missing. The Supervisor cannot
   # install add-ons while the host is offline (its install job always pulls
