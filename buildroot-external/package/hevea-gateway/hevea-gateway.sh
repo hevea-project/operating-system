@@ -135,11 +135,14 @@ echo "=== Hevea Gateway Bootstrap ==="
 
 echo "⏳ Waiting for Home Assistant Supervisor to start..."
 # Wait for the 'ha' command to be available (hassio_cli container is up)
-retry_command "ha" "Failed to execute 'ha' after 12 attempts. It might be because the hassio_cli container is not running." 12
+# Slow boots (PXE/NBD, first supervisor start) can take minutes before
+# hassio_cli answers: allow 10 min, otherwise the bootstrap aborts here and
+# never reaches configure_otbr (the OTBR add-on then keeps device=null).
+retry_command "ha" "Failed to execute 'ha' after 60 attempts. It might be because the hassio_cli container is not running." 60
 
 # Now wait for the Supervisor itself to be ready. On a first boot the
 # Supervisor can take several minutes (slow repository syncs): allow 5 min.
-retry_command "ha banner >/dev/null 2>&1" "Failed to reach the Supervisor after 30 attempts. It might still be starting." 30
+retry_command "ha banner >/dev/null 2>&1" "Failed to reach the Supervisor after 60 attempts. It might still be starting." 60
 
 FAILED=0
 REPO_READY=false
