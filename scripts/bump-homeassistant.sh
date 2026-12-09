@@ -98,7 +98,7 @@ if [ "$CORE_VERSION" != "$CURRENT_CORE" ] || [ "$SUPERVISOR_VERSION" != "$CURREN
         echo "[DRY-RUN] jq update of ${VERSION_JSON}: core->${CORE_VERSION} supervisor->${SUPERVISOR_VERSION}"
     else
         jq --arg core "$CORE_VERSION" --arg sup "$SUPERVISOR_VERSION" \
-           '.supervisor = $sup | .homeassistant = (.homeassistant | map_values = $core)' \
+           '.supervisor = $sup | .homeassistant = (.homeassistant | with_entries(.value = $core))' \
            "$VERSION_JSON" > "${VERSION_JSON}.tmp" && mv "${VERSION_JSON}.tmp" "$VERSION_JSON"
         echo "Updated fallback ${VERSION_JSON}: core=${CORE_VERSION} supervisor=${SUPERVISOR_VERSION}"
     fi
