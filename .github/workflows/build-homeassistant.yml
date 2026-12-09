@@ -1,0 +1,84 @@
+# Build and push the patched Hevea Home Assistant Core image (ghcr.io/hevea-project).
+#
+# The image wraps the stock upstream Core image and patches only the default
+# Thread network name prefix (docker/homeassistant/Dockerfile), so Hevea
+# sites form "hevea-thread-<panid>" networks. Tagged with the upstream Core
+# version read from buildroot-external/package/hassio/version.json
+# (.homeassistant.default).
+#
+# Triggers:
+#   - Manual only: Actions → Build Home Assistant Core image → Run workflow
+#   - Optional input: core version (default: .homeassistant.default of version.json)
+
+name: Build Home Assistant Core image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Upstream Core version to wrap (default: .homeassistant.default from version.json)"
+        required: false
+        type: string
+  # Also run on PRs targeting the default branch, so the workflow can be
+  # tested from a PR without merging first (the workflow file is read from
+  # the PR head branch).
+  pull_request:
+    branches: [hevea]
+
+jobs:
+  build:
+    name: Build and push ${{ matrix.machine }}-homeassistant
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - machine: raspberrypi4-64
+            platform: linux/arm64
+          - machine: qemux86-64
+            platform: linux/amd64
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Read Core version
+        id: version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            v="${{ inputs.version }}"
+          else
+            v="$(jq -r '.homeassistant.default' buildroot-external/package/hassio/version.json)"
+          fi
+          echo "version=${v}" >> "$GITHUB_OUTPUT"
+          echo "Core version: ${v}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@d7f5e7f509e45cec5c76c4d5afdd7de93d0b3df5 # v4.1.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@650006c6eb7dba73a995cc03b0b2d7f5ca915bee # v4.2.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push patched Core image
+        uses: docker/build-push-action@f9f3042f7e2789586610d6e8b85c8f03e5195baf # v7.2.0
+        with:
+          context: docker/homeassistant
+          file: docker/homeassistant/Dockerfile
+          platforms: ${{ matrix.platform }}
+          build-args: |
+            MACHINE=${{ matrix.machine }}
+            VERSION=${{ steps.version.outputs.version }}
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.machine }}-homeassistant:${{ steps.version.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/${{ matrix.machine }}-homeassistant:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
