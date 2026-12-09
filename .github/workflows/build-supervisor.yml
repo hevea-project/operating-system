@@ -23,6 +23,10 @@ on:
   # the PR head branch).
   pull_request:
     branches: [hevea]
+  # And on every push to hevea, so the patched image for the current
+  # version.json is always published before a release uses it.
+  push:
+    branches: [hevea]
 
 jobs:
   build:
