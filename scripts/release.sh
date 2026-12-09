@@ -22,6 +22,7 @@
 #   --skip-build          Skip the build step (use existing images)
 #   --skip-publish        Skip publishing to the server (local only)
 #   --skip-supervisor-image  Skip building/pushing the patched Supervisor image
+#   --skip-core-image      Skip building/pushing the patched Home Assistant Core image
 #                           (ghcr.io/hevea-project, needed before the OS build:
 #                           the build preloads it from version.json images.supervisor)
 #   -h, --help            Show this help
@@ -55,6 +56,7 @@ DRY_RUN=false
 SKIP_BUILD=false
 SKIP_PUBLISH=false
 SKIP_SUPERVISOR_IMAGE=false
+SKIP_CORE_IMAGE=false
 
 # Parse arguments
 while [[ $# -gt 0 ]]; do
@@ -69,6 +71,7 @@ while [[ $# -gt 0 ]]; do
         --skip-build) SKIP_BUILD=true; shift ;;
         --skip-publish) SKIP_PUBLISH=true; shift ;;
         --skip-supervisor-image) SKIP_SUPERVISOR_IMAGE=true; shift ;;
+        --skip-core-image) SKIP_CORE_IMAGE=true; shift ;;
         -h|--help)
             sed -n '2,30p' "$0"
             exit 0
@@ -158,6 +161,19 @@ if [ "$SKIP_SUPERVISOR_IMAGE" = false ]; then
 else
     log_step "Step 2: Build Supervisor image (SKIPPED)"
     log_warn "Assuming ghcr.io/hevea-project/<arch>-hassio-supervisor is already published"
+fi
+
+# =============================================================================
+# Step 2b: Build and push the patched Home Assistant Core image
+# =============================================================================
+# Same as the Supervisor image: hassio.mk preloads the Core image listed in
+# version.json images.core (ghcr.io/hevea-project/<machine>-homeassistant,...).
+if [ "$SKIP_CORE_IMAGE" = false ]; then
+    log_step "Step 2b: Build and push the patched Home Assistant Core image"
+    run_cmd "'${HAOS_ROOT}/scripts/build-homeassistant-image.sh' --registry 'ghcr.io/hevea-project'"
+else
+    log_step "Step 2b: Build Core image (SKIPPED)"
+    log_warn "Assuming ghcr.io/hevea-project/<machine>-homeassistant is already published"
 fi
 
 # =============================================================================
