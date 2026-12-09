@@ -13,10 +13,17 @@
 #
 # Options:
 #   --channel <name>     Update channel (default: stable)
+#   --core-version <ver>  Override the Home Assistant Core version in the manifest
+#                        (default: read from the build version.json, itself downloaded
+#                        from the update server — bump it here to change the version
+#                        actually served to devices)
 #   --update-server <url>  Your update server URL (default: https://chezbob.glumol.com/hevea)
 #   --output <file>      Output file (default: stable.json)
 #   --boards <list>      Comma-separated list of boards to include (default: all)
 #   --supervisor-image <image>  Supervisor image template
+#   --core-image <image>        Core image template
+#                        (default: ghcr.io/hevea-project/{machine}-homeassistant — the
+#                        Hevea-patched image, see docker/homeassistant/Dockerfile)
 #                        (default: ghcr.io/hevea-project/{arch}-hassio-supervisor — the
 #                        Hevea-patched image, see docker/supervisor/Dockerfile)
 #
@@ -40,11 +47,13 @@ HAOS_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Defaults
 CHANNEL="stable"
+CORE_VERSION_OVERRIDE=""
 UPDATE_SERVER="https://chezbob.glumol.com/hevea"
 OUTPUT_FILE="stable.json"
 BOARDS_FILTER=""
 # The Hevea-patched Supervisor image (URL_HASSIO_VERSION only, see
 # docker/supervisor/Dockerfile), published by scripts/build-supervisor-image.sh
+CORE_IMAGE="ghcr.io/hevea-project/{machine}-homeassistant"
 SUPERVISOR_IMAGE="ghcr.io/hevea-project/{arch}-hassio-supervisor"
 
 # Parse arguments
@@ -52,10 +61,12 @@ BUILD_DIR=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --channel) CHANNEL="$2"; shift 2 ;;
+        --core-version) CORE_VERSION_OVERRIDE="$2"; shift 2 ;;
         --update-server) UPDATE_SERVER="$2"; shift 2 ;;
         --output) OUTPUT_FILE="$2"; shift 2 ;;
         --boards) BOARDS_FILTER="$2"; shift 2 ;;
         --supervisor-image) SUPERVISOR_IMAGE="$2"; shift 2 ;;
+        --core-image) CORE_IMAGE="$2"; shift 2 ;;
         -h|--help)
             head -30 "$0" | tail -25
             exit 0
@@ -155,7 +166,11 @@ HASSOS_JSON+="}"
 
 # Build the homeassistant object (machine -> core version from version.json)
 # We take the "default" core version and apply it to all our boards
-CORE_VERSION=$(jq -r '.homeassistant.default' "$VERSION_JSON")
+CORE_VERSION="$(jq -r '.homeassistant.default' "$VERSION_JSON")"
+if [ -n "${CORE_VERSION_OVERRIDE}" ]; then
+    CORE_VERSION="${CORE_VERSION_OVERRIDE}"
+    echo "Core version overridden: ${CORE_VERSION}"
+fi
 HA_JSON="{\"default\": \"${CORE_VERSION}\""
 for board_id in "${!BOARD_IDS[@]}"; do
     machine="${BOARD_MACHINES[$board_id]}"
@@ -191,6 +206,7 @@ jq -n \
     --argjson hassos_upgrade "$HASSOS_UPGRADE" \
     --arg ota "$OTA_URL" \
     --arg supervisor_image "$SUPERVISOR_IMAGE" \
+    --arg core_image "$CORE_IMAGE" \
     '
     # Start with the official version.json
     $v[0]
@@ -206,7 +222,7 @@ jq -n \
     + {ota: $ota}
     # Override the Supervisor image: the Hevea-patched one (URL_HASSIO_VERSION
     # points to our update server), not the stock ghcr.io/home-assistant one
-    + {images: ($v[0].images + {supervisor: $supervisor_image})}
+    + {images: ($v[0].images + {supervisor: $supervisor_image, core: $core_image})}
     ' > "$OUTPUT_FILE"
 
 echo "✅ Generated: ${OUTPUT_FILE}"

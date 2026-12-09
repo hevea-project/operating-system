@@ -18,6 +18,8 @@
 #   --server-host <host>  SSH host for the update server (default: chezbob.glumol.com)
 #   --server-path <path>  Path on the update server (default: /var/www)
 #   --channel <name>      Update channel (default: stable)
+#   --core-version <ver>  HA Core version to publish in the manifest
+#                        (default: keep the version from the update server)
 #   --dry-run             Show what would be done without executing
 #   --skip-build          Skip the build step (use existing images)
 #   --skip-publish        Skip publishing to the server (local only)
@@ -52,6 +54,7 @@ UPDATE_SERVER="https://chezbob.glumol.com/hevea"
 SERVER_HOST="chezbob.glumol.com"
 SERVER_PATH="/var/www/hevea"
 CHANNEL="stable"
+CORE_VERSION=""
 DRY_RUN=false
 SKIP_BUILD=false
 SKIP_PUBLISH=false
@@ -67,6 +70,7 @@ while [[ $# -gt 0 ]]; do
         --server-host) SERVER_HOST="$2"; shift 2 ;;
         --server-path) SERVER_PATH="$2"; shift 2 ;;
         --channel) CHANNEL="$2"; shift 2 ;;
+        --core-version) CORE_VERSION="$2"; shift 2 ;;
         --dry-run) DRY_RUN=true; shift ;;
         --skip-build) SKIP_BUILD=true; shift ;;
         --skip-publish) SKIP_PUBLISH=true; shift ;;
@@ -260,10 +264,14 @@ VERSION_JSON_DIR="output_${FIRST_BOARD}"
 
 STABLE_JSON="${HAOS_ROOT}/${CHANNEL}.json"
 
-run_cmd "'${HAOS_ROOT}/scripts/generate-version-json.sh' '${VERSION_JSON_DIR}' \
+GEN_ARGS="'${HAOS_ROOT}/scripts/generate-version-json.sh' '${VERSION_JSON_DIR}' \
     --channel '${CHANNEL}' \
     --update-server '${UPDATE_SERVER}' \
     --output '${STABLE_JSON}'"
+if [ -n "${CORE_VERSION}" ]; then
+    GEN_ARGS="${GEN_ARGS} --core-version '${CORE_VERSION}'"
+fi
+run_cmd "${GEN_ARGS}"
 
 if [ "$DRY_RUN" = false ] && [ -f "$STABLE_JSON" ]; then
     log_ok "Generated: ${STABLE_JSON}"
